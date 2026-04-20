@@ -115,17 +115,25 @@ Yêu cầu:
         
         print(f"[LLM-VERIFY] ✅ Đã nhận phản hồi sau {duration:.1f} giây.")
         
-        out_text = response.text.replace("```json\n", "").replace("```", "").strip()
+        import re
+        # Tìm nội dung giữa cặp dấu ngoặc nhọn đầu tiên và cuối cùng để lấy JSON thô
+        json_match = re.search(r'\{.*\}', response.text, re.DOTALL)
+        if not json_match:
+            raise ValueError("Không tìm thấy cấu trúc JSON trong phản hồi của LLM.")
+            
+        out_text = json_match.group(0)
         result_json = json.loads(out_text)
         
         valid_ids = result_json.get("valid_sample_ids", [])
         reasoning = result_json.get("reasoning", "")
         
         print(f"\n{'='*60}")
-        print("  LLM Verification Result (Gemini Flash)")
+        print("    🛡️  PHÂN TÍCH TỪ CHUYÊN GIA AI (GEMINI 3 FLASH)  ")
         print(f"{'='*60}")
-        print(f"🔸 Nhận xét: {reasoning}")
-        print(f"✅ Các mẫu hợp lệ về mặt logic (Mã Sample_ID): {valid_ids}")
+        print(f"📝 LÝ LUẬN KỸ THUẬT:")
+        print(f"   {reasoning}")
+        print(f"\n✅ KẾT QUẢ LỌC MẪU HỢP LỆ (ID):")
+        print(f"   {valid_ids}")
         print(f"{'='*60}\n")
         
         return valid_ids, indices.tolist()
