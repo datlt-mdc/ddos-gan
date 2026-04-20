@@ -4,7 +4,7 @@ Usage:
     python main.py preprocess               ← preprocess data
     python main.py train                    ← train MLP baseline (Phase 1)
     python main.py train_rf                 ← train Random Forest detector
-    python main.py gan [round]              ← train WGAN-GP (round 1 hoặc 2)
+    python main.py gan [round] [--verify]   ← train WGAN-GP (round 1 hoặc 2), truyền cờ --verify để check bằng LLM
     python main.py eval [round]             ← Phase 3 evaluation
     python main.py adv_train [round]        ← Phase 4 adversarial training
     python main.py validity [round]         ← validity score
@@ -12,6 +12,7 @@ Usage:
     python main.py shap                     ← SHAP v1 vs v2
     python main.py summary                  ← arms race full summary table
     python main.py feature_config           ← check feature split
+    python main.py llm_verify [round]       ← verify fake samples bằng mô hình Gemini LLM
 """
 
 import sys
@@ -26,10 +27,11 @@ def run_train():
 def run_train_rf():
     from detector.random_forest import train_rf; train_rf()
 
-def run_gan(round_id=1):
+def run_gan(round_id=1, verify_llm=False):
     from gan.train_wgan import train_wgan, generate_adversarial_samples
     train_wgan(round_id=round_id)
-    generate_adversarial_samples(round_id=round_id, n_samples=20000)
+    # n_samples ở đây là số mẫu sinh ra
+    generate_adversarial_samples(round_id=round_id, n_samples=10, verify_llm=verify_llm)
 
 def run_eval(round_id=1):
     from evaluate.phase3 import phase3_evaluation
@@ -65,10 +67,21 @@ def run_feature_config():
     for name, r in list(ranges.items())[:5]:
         print(f"    {name:<30} [{r['min']:.3f}, {r['max']:.3f}]")
 
+def run_llm_verify(round_id=1):
+    from evaluate.llm_verifier import verify_saved_samples
+    verify_saved_samples(round_id)
 
 if __name__ == "__main__":
-    cmd      = sys.argv[1] if len(sys.argv) > 1 else "help"
-    round_id = int(sys.argv[2]) if len(sys.argv) > 2 else 1
+    cmd = sys.argv[1] if len(sys.argv) > 1 else "help"
+    
+    # Parse round_id and args
+    round_id = 1
+    verify_llm = True
+    for arg in sys.argv[2:]:
+        if arg == "--verify":
+            verify_llm = True
+        elif arg.isdigit():
+            round_id = int(arg)
 
     dispatch = {
         "preprocess":      run_preprocess,
@@ -79,11 +92,12 @@ if __name__ == "__main__":
         "feature_config":  run_feature_config,
     }
     dispatch_round = {
-        "gan":             run_gan,
+        "gan":             lambda r: run_gan(r, verify_llm=verify_llm),
         "eval":            run_eval,
         "adv_train":       run_adv_train,
         "validity":        run_validity,
         "transferability": run_transferability,
+        "llm_verify":      run_llm_verify,
     }
 
     if cmd in dispatch:

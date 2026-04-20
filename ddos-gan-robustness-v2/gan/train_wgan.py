@@ -265,10 +265,11 @@ def train_wgan(round_id: int = 1, prev_generator_path: str = None):
 
 # ── Generate Adversarial Samples (dùng cho Phase 3 & 5) ──────────────────────
 
-def generate_adversarial_samples(round_id: int, n_samples: int = 20000) -> np.ndarray:
+def generate_adversarial_samples(round_id: int, n_samples: int = 20000, verify_llm: bool = False) -> np.ndarray:
     """
-    Load Generator đã train, sinh n_samples fake DDoS records.
-    Dùng để test Detector (Phase 3) hoặc Adversarial Training (Phase 4).
+    Load Generator đã train, sinh n_samples fake DDoS records hợp lệ.
+    Tính năng Lọc cứng (Rejection Sampling): Chỉ giữ lại các mẫu nằm trong
+    valid ranges của thực tế (Functional Features).
     """
     with open(f"{DETECTOR_DIR}/model_config.pkl", "rb") as f:
         cfg = pickle.load(f)
@@ -281,19 +282,55 @@ def generate_adversarial_samples(round_id: int, n_samples: int = 20000) -> np.nd
     )
     G.eval()
 
-    all_samples = []
-    with torch.no_grad():
-        for _ in range(0, n_samples, BATCH_SIZE):
-            bsz = min(BATCH_SIZE, n_samples - len(all_samples) * BATCH_SIZE)
-            if bsz <= 0:
-                break
-            z = torch.randn(BATCH_SIZE, LATENT_DIM, device=DEVICE)
-            all_samples.append(G(z).cpu().numpy())
+    # Load dữ liệu và config tính khoảng giá trị của Real DDoS
+    feat_cfg = FeatureConfig()
+    X_train = np.load(f"{DATA_DIR}/X_train.npy")
+    y_train = np.load(f"{DATA_DIR}/y_train.npy")
+    valid_ranges = feat_cfg.get_valid_ranges(X_train[y_train == 1])
 
-    samples = np.concatenate(all_samples, axis=0)[:n_samples]
+    valid_samples_list = []
+    total_collected = 0
+    total_generated = 0
+
+    print(f"\n[INFO] Bắt đầu sinh và lọc chặt (Rejection Sampling) cho {n_samples:,} mẫu hợp lệ...")
+    pbar = tqdm(total=n_samples, desc="Valid Samples")
+
+    with torch.no_grad():
+        while total_collected < n_samples:
+            z = torch.randn(BATCH_SIZE, LATENT_DIM, device=DEVICE)
+            fake_batch = G(z).cpu().numpy()
+            total_generated += BATCH_SIZE
+
+            # Hard filter: Lọc những mẫu mà functional features out-of-bounds
+            all_valid = np.ones(BATCH_SIZE, dtype=bool)
+            for i, name in zip(feat_cfg.functional_idx, feat_cfg.functional_names):
+                col = fake_batch[:, i]
+                lo = valid_ranges[name]["min"]
+                hi = valid_ranges[name]["max"]
+                all_valid &= (col >= lo) & (col <= hi)
+
+            good_batch = fake_batch[all_valid]
+            
+            if len(good_batch) > 0:
+                valid_samples_list.append(good_batch)
+                added = len(good_batch)
+                total_collected += added
+                pbar.update(added)
+                
+    pbar.close()
+    
+    print(f"      → Đã sinh tổng cộng: {total_generated:,} mẫu")
+    print(f"      → Giữ lại (Hợp lệ): {total_collected:,} mẫu (Tỷ lệ pass: {(total_collected/total_generated)*100:.1f}%)")
+
+    samples = np.concatenate(valid_samples_list, axis=0)[:n_samples]
     out_path = f"{SAVE_DIR}/fake_ddos_r{round_id}.npy"
     np.save(out_path, samples)
     print(f"[INFO] Generated {len(samples):,} fake DDoS samples → {out_path}")
+    
+    if verify_llm:
+        from evaluate.llm_verifier import verify_samples_with_gemini
+        verify_samples_with_gemini(samples, num_samples_to_check=10)
+        
     return samples
 
 
